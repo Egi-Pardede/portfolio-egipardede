@@ -1514,7 +1514,9 @@
       [164.81, 246.94, 329.63, 415.30]
     ];
     let ctx = null, master = null, bus = null, drone = null, noise = null;
-    let padTimer = null, chordStep = 0, on = false;
+    let padTimer = null, chordStep = 0, on = false, ducked = false;
+    const LEVEL = 0.85, DUCK_LEVEL = 0.07;         // volume normal & saat video perkenalan diputar
+    const level = () => ducked ? DUCK_LEVEL : LEVEL;
 
     const t0 = () => ctx.currentTime;
 
@@ -1628,7 +1630,7 @@
       begin() {                                    // dipanggil dari klik "Mulai"
         if (!AC) return;
         init(); ctx.resume();
-        on = true; fadeMaster(0.85, 0.8);
+        on = true; fadeMaster(level(), 0.8);
         openerStart();
       },
       accent(freq) { if (ctx && on) { const t = t0() + 0.02; bell(freq, t, 0.34, 2.4); boom(t, 0.22); } },
@@ -1660,8 +1662,13 @@
       ambientOnly() {                              // kunjungan ulang: langsung ke latar
         if (!AC) return;
         init(); ctx.resume();
-        on = true; fadeMaster(0.85, 1.2);
+        on = true; fadeMaster(level(), 1.2);
         padLoop(t0() + 0.1);
+      },
+      duck(want) {                                 // kecilkan musik selama video perkenalan diputar
+        if (ducked === want) return;
+        ducked = want;
+        if (ctx && on) fadeMaster(level(), want ? 0.5 : 1.8);
       },
       mute() {                                     // fade-out lalu berhenti menjadwal chord
         if (!ctx) return;
@@ -2004,11 +2011,30 @@
       playing = true;
       const fr = document.createElement('iframe');
       fr.src = 'https://www.youtube-nocookie.com/embed/' + VID_ID +
-               '?autoplay=1&rel=0&modestbranding=1&playsinline=1';
+               '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1' +
+               (location.origin.startsWith('http') ? '&origin=' + encodeURIComponent(location.origin) : '');
       fr.title = 'Video perkenalan Egi Agung Santoso Pardede';
       fr.loading = 'lazy';
       fr.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
       fr.allowFullscreen = true;
+      // Musik latar mengecil saat video diputar, kembali normal saat dijeda atau selesai
+      Music.duck(true);
+      const YT = 'https://www.youtube-nocookie.com';
+      let hello = null, played = false;
+      window.addEventListener('message', (e) => {
+        if (e.origin !== YT || e.source !== fr.contentWindow) return;
+        let m; try { m = JSON.parse(e.data); } catch (err) { return; }
+        clearInterval(hello);
+        const st = m.event === 'onStateChange' ? m.info : (m.info && m.info.playerState);
+        if (st === 1) played = true;
+        if (st === 1 || st === 3) Music.duck(true);        // diputar / memuat
+        else if (st === 0 || st === 2 || (st === -1 && played)) Music.duck(false);  // selesai / dijeda / terhenti
+      });
+      fr.addEventListener('load', () => {
+        const hi = () => fr.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'intro', channel: 'widget' }), YT);
+        let n = 0; hi();
+        hello = setInterval(() => { if (++n > 20) clearInterval(hello); else hi(); }, 500);
+      });
       vidShell.appendChild(fr);
       vidShell.classList.add('playing');
       vidShell.removeAttribute('role');
